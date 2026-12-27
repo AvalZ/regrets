@@ -783,3 +783,28 @@ def test_cli_derive_next_and_complete():
     assert result.exit_code == 0
     assert 'x  (at least 1 more)' in result.stdout
     assert "'y' [MATCH]" in result.stdout
+
+
+def test_dead_end_check_can_be_turned_off():
+    from engines.brzozowski.derive_session import DeriveSession
+    s = DeriveSession(_tight(), check_dead_ends=False)
+    for c in 'qqqqqqqq':
+        assert s.step(c)['tag'] == 'partial'
+    assert s.next_chars() == []
+    assert s.step('q')['tag'] == 'DEAD'
+    s.reset()
+    assert not s.dead and len(s.shortest_completion()) == 8
+    out = runner.invoke(
+        app,
+        ['brzozowski', 'derive', '--no-dead-end-check', '--matching', '[a-z]{4}', '--matching', '.*xy.*'],
+        input='abq\n\n\n',
+    ).stdout
+    assert "'q' [partial]" in out
+
+
+def test_liveness_does_not_repeat_a_failed_search(monkeypatch):
+    from engines.brzozowski.liveness import Liveness
+    live = Liveness(_tight(), max_states=5)
+    assert not live.is_dead(_tight())
+    monkeypatch.setattr(live, 'distance', lambda re: pytest.fail('searched again'))
+    assert not live.is_dead(_tight())

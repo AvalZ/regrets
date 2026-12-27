@@ -216,6 +216,7 @@ def derive(
         not_matching_file: Annotated[Optional[Path], typer.Option('--not-matching-file', help=_NOT_MATCHING_FILE_HELP)] = None,
         partial_matching_file: Annotated[Optional[Path], typer.Option('--partial-matching-file', help=_PARTIAL_MATCHING_FILE_HELP)] = None,
         not_partial_matching_file: Annotated[Optional[Path], typer.Option('--not-partial-matching-file', help=_NOT_PARTIAL_MATCHING_FILE_HELP)] = None,
+        dead_end_check: Annotated[bool, typer.Option('--dead-end-check/--no-dead-end-check', help="At each step, search for a reachable match and report DEAD if there is none")] = True,
         debug: Annotated[bool, typer.Option('--debug', help="Show internal AST instead of pretty-printed regex")] = False,
     ):
     re = _build(
@@ -223,7 +224,7 @@ def derive(
         partial_matching, not_partial_matching,
         partial_matching_file, not_partial_matching_file,
     )
-    sess = DeriveSession(re)
+    sess = DeriveSession(re, check_dead_ends=dead_end_check)
     print(f"start [{sess.tag()}]: {_show_step(sess, debug)}")
     print('Enter chars (multi-char input replays one at a time).')
     print('Commands: :back/:b undo · :fwd/:f redo · :reset/:r restart ·')

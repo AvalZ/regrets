@@ -1,7 +1,7 @@
 import time
 from collections import deque
 from functools import lru_cache
-from typing import Dict, List, Optional, Sequence, Tuple
+from typing import Dict, List, Optional, Sequence, Set, Tuple
 
 from engines.brzozowski.dfa import MAX_STATES, PRINTABLE, alphabet_for
 from engines.brzozowski.re_ast import (
@@ -60,6 +60,7 @@ class Liveness:
         self.max_seconds = max_seconds
         self._distance: Dict[Re, Optional[int]] = {NO_GOOD: None}
         self._successors: Dict[Re, List[Tuple[Re, str]]] = {}
+        self._gave_up: Set[Re] = set()
 
     def successors(self, re: Re) -> List[Tuple[Re, str]]:
         """Distinct derivatives of `re`, each with the characters that lead to it."""
@@ -124,10 +125,14 @@ class Liveness:
         return best
 
     def is_dead(self, re: Re) -> bool:
-        """True if no string matches `re`. A search that hits the limit counts as alive."""
+        """True if no string matches `re`. A search that hits the limit counts as alive,
+        and is not repeated for the same regex."""
+        if re in self._gave_up:
+            return False
         try:
             return self.distance(re) is None
         except SearchLimitExceeded:
+            self._gave_up.add(re)
             return False
 
     def next_chars(self, re: Re) -> List[Tuple[str, Optional[int]]]:

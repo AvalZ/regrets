@@ -118,6 +118,8 @@ ab> q
   'q' [DEAD] at pos 2 — :back to undo, :reset to restart
 ```
 
+The check searches the states that can follow, up to a limit, and caches what it finds. `--no-dead-end-check` turns it off: steps are then a single derivative, and `:next` only rules out characters that fail immediately.
+
 `session` builds the DFA a few levels at a time instead of all at once. `--bfs N` (or `bfs N` at the prompt) derives by the next N characters, `frontier` lists the states reached with the regex left to match from each, and `show` merges what has been explored so far:
 
 ```
