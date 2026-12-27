@@ -15,7 +15,7 @@ from engines.brzozowski.re_ast import derive as deriv
 from engines.brzozowski.parser import parse
 from engines.brzozowski.pretty import pretty
 from engines.brzozowski.generator import generate as gen_strings
-from engines.brzozowski.dfa import build_dfa, dfa_to_regex, chars_to_re, PRINTABLE
+from engines.brzozowski.dfa import build_dfa, dfa_to_regex, chars_to_re, alphabet_for
 from engines.brzozowski.session import DfaBuilder, parse_char_class
 from engines.brzozowski.derive_session import DeriveSession
 
@@ -185,9 +185,10 @@ def dfa(
         tag_str = f" [{','.join(tags)}]" if tags else ""
         print(f"  {i}{tag_str}: {_show(s, debug)}")
     print("Transitions:")
+    alphabet = alphabet_for(re)
     for src in sorted(transitions):
         for dst in sorted(transitions[src]):
-            label = pretty(chars_to_re(transitions[src][dst], PRINTABLE))
+            label = pretty(chars_to_re(transitions[src][dst], alphabet))
             print(f"  {src} --{label}--> {dst}")
 
 

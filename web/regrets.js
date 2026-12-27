@@ -162,7 +162,7 @@ if '/regrets' not in sys.path:
 from engines.brzozowski.re_ast import ALL_GOOD, NO_GOOD, nullable, derive, mk_and, mk_not
 from engines.brzozowski.parser import parse
 from engines.brzozowski.pretty import pretty
-from engines.brzozowski.dfa import build_dfa, dfa_to_regex, chars_to_re, PRINTABLE
+from engines.brzozowski.dfa import build_dfa, dfa_to_regex, chars_to_re, alphabet_for
 from engines.brzozowski.session import DfaBuilder
 from engines.brzozowski.derive_session import DeriveSession
 from engines.brzozowski.generator import generate as _generate
@@ -221,9 +221,10 @@ def dfa_text(matching_raw, not_matching_raw):
         tag_str = f" [{','.join(tags)}]" if tags else ''
         lines.append(f"  {i}{tag_str}: {pretty(s)}")
     lines.append('Transitions:')
+    alphabet = alphabet_for(re)
     for src in sorted(transitions):
         for dst in sorted(transitions[src]):
-            label = pretty(chars_to_re(transitions[src][dst], PRINTABLE))
+            label = _edge_label(transitions, src, dst, alphabet)
             lines.append(f"  {src} --{label}--> {dst}")
     return '\\n'.join(lines)
 
@@ -232,12 +233,13 @@ def _dot_escape(s):
     return s.replace('\\\\', '\\\\\\\\').replace('"', '\\\\"')
 
 
-def _edge_label(transitions, src, dst):
-    return pretty(chars_to_re(transitions[src][dst], PRINTABLE))
+def _edge_label(transitions, src, dst, alphabet):
+    return pretty(chars_to_re(transitions[src][dst], alphabet))
 
 
 def _collapse_chains(states, transitions, accepts, start_id):
     n = len(states)
+    alphabet = alphabet_for(states[start_id])
     out_succ = {i: list(transitions.get(i, {}).keys()) for i in range(n)}
     in_pred = {i: [] for i in range(n)}
     for src in range(n):
@@ -265,11 +267,11 @@ def _collapse_chains(states, transitions, accepts, start_id):
             if (src, dst) in visited_edges:
                 continue
             visited_edges.add((src, dst))
-            labels = [_edge_label(transitions, src, dst)]
+            labels = [_edge_label(transitions, src, dst, alphabet)]
             cur = dst
             while cur in interior:
                 nxt = out_succ[cur][0]
-                labels.append(_edge_label(transitions, cur, nxt))
+                labels.append(_edge_label(transitions, cur, nxt, alphabet))
                 visited_edges.add((cur, nxt))
                 cur = nxt
             edges.append((src, cur, labels))
@@ -293,9 +295,10 @@ def dfa_dot(matching_raw, not_matching_raw, compress=True):
     else:
         kept = list(range(len(states)))
         edges = []
+        alphabet = alphabet_for(re)
         for src in sorted(transitions):
             for dst in sorted(transitions[src]):
-                edges.append((src, dst, [_edge_label(transitions, src, dst)]))
+                edges.append((src, dst, [_edge_label(transitions, src, dst, alphabet)]))
     for i in kept:
         shape = 'doublecircle' if i in accepts else 'circle'
         tip = _dot_escape(pretty(states[i]))

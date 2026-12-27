@@ -607,3 +607,56 @@ def test_cli_show_partial_matching_equivalent_to_wrapping():
         py = bool(pyre.fullmatch(r'[a-c]{1,3}', s)) and ('b' in s)
         if resolved is not None:
             assert acc(resolved, s) == py, (s, py, out)
+
+
+# --- characters outside printable ASCII ------------------------------------
+
+def _flatten(pattern):
+    from engines.brzozowski.dfa import build_dfa, dfa_to_regex
+    return pretty(dfa_to_regex(*build_dfa(parse(pattern))))
+
+
+@pytest.mark.parametrize("pattern, expected", [
+    (r"\r\n", r"\r\n"),
+    (r"a\x00b", r"a\x00b"),
+    (r"\r\n\bGET\b", r"\r\nGET"),
+    (r"[^\n]", r"[^\n]"),
+    (r"é", "é"),
+])
+def test_show_keeps_non_printable_chars(pattern, expected):
+    assert _flatten(pattern) == expected
+
+
+@pytest.mark.parametrize("pattern", [
+    r"\r\n[a-c]*", r"a\s+b", r"[^\r\n]+\r\n", r".*\r\n.*", r"(?i)\r\n\bquit\b", r"\x00[\x01-\x03]*",
+])
+def test_show_output_is_equivalent_for_non_printable_chars(pattern):
+    import itertools
+    import re
+    flat = re.compile(_flatten(pattern), re.S)
+    original = re.compile(pattern, re.S)
+    words = ["".join(w) for n in range(5) for w in itertools.product("a \r\n\x00\x02", repeat=n)]
+    words += ["\r\nquit", "\r\nQUITa", "a\t\vb"]
+    for w in words:
+        assert bool(flat.fullmatch(w)) == bool(original.fullmatch(w)), repr(w)
+
+
+def test_generate_non_printable_chars():
+    assert list(generate(parse(r"\r\n"), n=3)) == ["\r\n"]
+    assert list(generate(parse(r"a\s"), n=2)) == ["a ", "a\t"]
+
+
+def test_generate_prefers_printable_chars():
+    samples = list(generate(parse(r"[^\n]|\n"), n=96, max_len=1))
+    assert "\n" not in samples
+
+
+def test_dfa_and_session_label_non_printable_chars():
+    from typer.testing import CliRunner
+    from engines.brzozowski.session import DfaBuilder
+    from main import app
+    result = CliRunner().invoke(app, ['brzozowski', 'dfa', '--matching', r'\r\n'])
+    assert r'0 --\r--> 1' in result.stdout
+    b = DfaBuilder(parse(r"\r\n"))
+    b.expand_bfs(3)
+    assert b.show_merged_pretty() == r"\r\n"

@@ -1,14 +1,32 @@
 from collections import OrderedDict
-from typing import Dict, FrozenSet, List, Set, Tuple
+from typing import Dict, FrozenSet, List, Optional, Set, Tuple
 
 from engines.brzozowski.re_ast import (
-    Re, OneOf, CharClass, EPS, NO_GOOD,
+    Re, OneOf, Kleene, ReNot, LookBehind, CharClass, EPS, NO_GOOD,
     nullable, derive, mk_cat, mk_or, mk_kleene,
 )
 
 
 PRINTABLE: FrozenSet[str] = frozenset(chr(c) for c in range(32, 128))
 MAX_STATES = 1000
+
+
+def alphabet_for(re: Re) -> FrozenSet[str]:
+    """Printable ASCII plus every character the regex names, so that patterns
+    such as `\\r\\n` or `[^\\n]` are not explored as if those did not exist."""
+    out = set(PRINTABLE)
+    stack = [re]
+    while stack:
+        r = stack.pop()
+        if isinstance(r, OneOf):
+            out |= r.cc.chars
+        elif isinstance(r, (Kleene, ReNot)):
+            stack.append(r.r)
+        elif isinstance(r, LookBehind):
+            stack += [r.pattern, r.monitor]
+        else:
+            stack.extend(r.rs)
+    return frozenset(out)
 
 
 def chars_to_re(chars: FrozenSet[str], alphabet: FrozenSet[str]) -> Re:
@@ -20,8 +38,9 @@ def chars_to_re(chars: FrozenSet[str], alphabet: FrozenSet[str]) -> Re:
     return OneOf(CharClass(frozenset(chars), negated=False))
 
 
-def build_dfa(start: Re, alphabet: FrozenSet[str] = PRINTABLE):
+def build_dfa(start: Re, alphabet: Optional[FrozenSet[str]] = None):
     """Minimal DFA via Brzozowski derivatives. Transitions carry char classes.
+    The alphabet defaults to `alphabet_for(start)`.
 
     Returns (states, transitions, accepts, start_id) where
       states: List[Re]
@@ -29,6 +48,8 @@ def build_dfa(start: Re, alphabet: FrozenSet[str] = PRINTABLE):
       accepts: Set[int]
       start_id: int
     """
+    if alphabet is None:
+        alphabet = alphabet_for(start)
     alpha_sorted = sorted(alphabet)
     states: List[Re] = [start]
     index = {start: 0}
@@ -60,12 +81,14 @@ def dfa_to_regex(
     transitions: Dict[int, Dict[int, FrozenSet[str]]],
     accepts: Set[int],
     start_id: int,
-    alphabet: FrozenSet[str] = PRINTABLE,
+    alphabet: Optional[FrozenSet[str]] = None,
 ) -> Re:
     """State-elimination: collapse the DFA into a single regex."""
     n = len(states)
     if n == 0 or not accepts:
         return NO_GOOD
+    if alphabet is None:
+        alphabet = alphabet_for(states[start_id])
     labels: Dict[int, Dict[int, Re]] = {}
     for src, outs in transitions.items():
         for dst, chars in outs.items():

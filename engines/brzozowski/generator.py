@@ -1,6 +1,7 @@
 from collections import deque
-from typing import Iterator, Sequence
+from typing import Iterator, Optional, Sequence
 
+from engines.brzozowski.dfa import alphabet_for
 from engines.brzozowski.re_ast import Re, NO_GOOD, derive, nullable
 
 
@@ -12,16 +13,21 @@ def generate(
     n: int = 1,
     min_len: int = 1,
     max_len: int = 100,
-    alphabet: Sequence[str] = PRINTABLE,
+    alphabet: Optional[Sequence[str]] = None,
 ) -> Iterator[str]:
     """BFS over the derivative graph; yield up to n distinct accepting strings.
 
     Groups the alphabet into derivative-equivalence classes per state, cached
     across BFS pops — so for a state revisited at many depths we only pay the
-    96 `derive` calls once, not once per visit.
+    `derive` calls once, not once per visit.
+
+    The alphabet defaults to printable ASCII, then any other character the regex
+    names (e.g. `\\r`), so printable samples come first.
     """
     if re == NO_GOOD:
         return
+    if alphabet is None:
+        alphabet = PRINTABLE + sorted(alphabet_for(re) - set(PRINTABLE))
     alpha = list(alphabet)
     trans_cache: dict = {}
 
