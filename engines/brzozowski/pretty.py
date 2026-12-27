@@ -115,16 +115,30 @@ def _format_charclass(cc: CharClass) -> str:
     return f'[{"^" if cc.negated else ""}{body}]'
 
 
+_CONTROL = {'\t': r'\t', '\n': r'\n', '\r': r'\r', '\f': r'\f', '\v': r'\v'}
+
+
+def _escape_unprintable(c: str) -> str:
+    if c in _CONTROL:
+        return _CONTROL[c]
+    if c.isprintable():
+        return c
+    n = ord(c)
+    if n <= 0xff:
+        return f'\\x{n:02x}'
+    return f'\\u{n:04x}' if n <= 0xffff else f'\\U{n:08x}'
+
+
 def _escape_literal(c: str) -> str:
     if c in r'.^$*+?()[]{}|\\':
         return '\\' + c
-    return c
+    return _escape_unprintable(c)
 
 
 def _escape_in(c: str) -> str:
     if c in r'\^]-':
         return '\\' + c
-    return c
+    return _escape_unprintable(c)
 
 
 def _compact_ranges(chars):

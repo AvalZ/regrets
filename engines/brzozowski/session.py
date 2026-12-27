@@ -1,7 +1,7 @@
 from typing import Dict, FrozenSet, List, Optional, Set
 
 from .re_ast import Re, NO_GOOD, OneOf, nullable, derive
-from .dfa import chars_to_re, dfa_to_regex, PRINTABLE
+from .dfa import alphabet_for, chars_to_re, dfa_to_regex
 from .pretty import pretty
 
 
@@ -21,8 +21,8 @@ def _dot_escape(s: str) -> str:
 
 
 class DfaBuilder:
-    def __init__(self, root_re: Re, alphabet: FrozenSet[str] = PRINTABLE):
-        self.alphabet: FrozenSet[str] = alphabet
+    def __init__(self, root_re: Re, alphabet: Optional[FrozenSet[str]] = None):
+        self.alphabet: FrozenSet[str] = alphabet_for(root_re) if alphabet is None else alphabet
         self.states: List[Re] = [root_re]
         self.index: Dict[Re, int] = {root_re: 0}
         self.transitions: Dict[int, Dict[int, FrozenSet[str]]] = {}
@@ -88,7 +88,7 @@ class DfaBuilder:
         return all_new
 
     def show_merged(self) -> Re:
-        return dfa_to_regex(self.states, self.transitions, self.accepts, 0)
+        return dfa_to_regex(self.states, self.transitions, self.accepts, 0, self.alphabet)
 
     def show_merged_pretty(self) -> str:
         return pretty(self.show_merged())
