@@ -72,7 +72,7 @@ const TEMPLATE = `
         <input type="number" data-el="depth" value="3" min="0" max="50" style="width: 4rem;">
       </label>
       <button data-action="bfs" disabled>expand BFS</button>
-      <button data-action="show" disabled>show merged regex (over-approx)</button>
+      <button data-action="show" disabled>show merged regex (under-approx)</button>
       <label style="font-size: 0.85rem; opacity: 0.85;">
         <input type="checkbox" data-el="compress" checked> compress chains
       </label>
@@ -247,7 +247,7 @@ export function mountSessionUI({ container, makeSession }) {
       const ms = (performance.now() - t0).toFixed(0);
       const i = session.info().toJs({ dict_converter: Object.fromEntries });
       const note = i.n_frontier > 0
-        ? `\n\n⚠ over-approximation: ${i.n_frontier} frontier state(s) treated as dead`
+        ? `\n\n⚠ under-approximation: ${i.n_frontier} frontier state(s) treated as dead`
         : '';
       outShow.textContent = `${s}${note}\n\n(computed in ${ms} ms)`;
     } catch (err) {

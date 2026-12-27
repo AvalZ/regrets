@@ -103,6 +103,31 @@ ab> c
   'c' [MATCH]: ε
 ```
 
+A step is reported as `DEAD` as soon as no continuation can match, even when the residual regex does not look empty. `:next` lists the characters that keep a match reachable, and `:complete` appends a shortest completion:
+
+```
+$ python main.py brzozowski derive --matching "[a-z]{4}" --matching ".*xy.*"
+
+> :next
+  [a-wyz]  (at least 3 more)
+  x  (at least 3 more)
+> ab
+  'a' [partial]: [a-z]{3}&.*xy.*
+  'b' [partial]: [a-z]{2}&.*xy.*
+ab> q
+  'q' [DEAD] at pos 2 — :back to undo, :reset to restart
+```
+
+`session` builds the DFA a few levels at a time instead of all at once. `--bfs N` (or `bfs N` at the prompt) derives by the next N characters, `frontier` lists the states reached with the regex left to match from each, and `show` merges what has been explored so far:
+
+```
+$ python main.py brzozowski session --matching "[a-z]{4}" --matching ".*xy.*" --bfs 1
+
+session> frontier
+  #1 d=1 unexplored=96: [a-z]{3}&.*xy.*
+  #2 d=1 unexplored=96: [a-z]{3}&(.*xy.*|y.*)
+```
+
 Full vs partial matching — `--matching` is anchored (the whole string must match the regex); `--partial-matching` only requires the string to *contain* a match (equivalent to wrapping with `.*...*`):
 
 ```
