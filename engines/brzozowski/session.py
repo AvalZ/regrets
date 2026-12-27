@@ -1,6 +1,6 @@
 from typing import Dict, FrozenSet, List, Optional, Set
 
-from .re_ast import Re, NO_GOOD, OneOf, nullable, derive
+from .re_ast import Re, NO_GOOD, OneOf, nullable, derive, partition
 from .dfa import alphabet_for, chars_to_re, dfa_to_regex
 from .pretty import pretty
 
@@ -57,11 +57,11 @@ class DfaBuilder:
             return []
 
         groups: Dict[Re, Set[str]] = {}
-        for c in to_explore:
-            d = derive(c, src_re)
+        for cls in partition(src_re, tuple(sorted(to_explore))):
+            d = derive(cls[0], src_re)
             if d == NO_GOOD:
                 continue
-            groups.setdefault(d, set()).add(c)
+            groups.setdefault(d, set()).update(cls)
 
         new_ids: List[int] = []
         for target, cset in groups.items():

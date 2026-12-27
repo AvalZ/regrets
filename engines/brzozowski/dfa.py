@@ -2,8 +2,8 @@ from collections import OrderedDict
 from typing import Dict, FrozenSet, List, Optional, Set, Tuple
 
 from engines.brzozowski.re_ast import (
-    Re, OneOf, Kleene, ReNot, LookBehind, CharClass, EPS, NO_GOOD,
-    nullable, derive, mk_cat, mk_or, mk_kleene,
+    Re, OneOf, CharClass, EPS, NO_GOOD,
+    nullable, derive, char_classes, partition, mk_cat, mk_or, mk_kleene,
 )
 
 
@@ -14,19 +14,7 @@ MAX_STATES = 1000
 def alphabet_for(re: Re) -> FrozenSet[str]:
     """Printable ASCII plus every character the regex names, so that patterns
     such as `\\r\\n` or `[^\\n]` are not explored as if those did not exist."""
-    out = set(PRINTABLE)
-    stack = [re]
-    while stack:
-        r = stack.pop()
-        if isinstance(r, OneOf):
-            out |= r.cc.chars
-        elif isinstance(r, (Kleene, ReNot)):
-            stack.append(r.r)
-        elif isinstance(r, LookBehind):
-            stack += [r.pattern, r.monitor]
-        else:
-            stack.extend(r.rs)
-    return frozenset(out)
+    return PRINTABLE.union(*(cc.chars for cc in char_classes(re)))
 
 
 def chars_to_re(chars: FrozenSet[str], alphabet: FrozenSet[str]) -> Re:
@@ -50,7 +38,7 @@ def build_dfa(start: Re, alphabet: Optional[FrozenSet[str]] = None):
     """
     if alphabet is None:
         alphabet = alphabet_for(start)
-    alpha_sorted = sorted(alphabet)
+    alpha_sorted = tuple(sorted(alphabet))
     states: List[Re] = [start]
     index = {start: 0}
     transitions: Dict[int, Dict[int, FrozenSet[str]]] = {}
@@ -59,11 +47,11 @@ def build_dfa(start: Re, alphabet: Optional[FrozenSet[str]] = None):
         i = queue.pop(0)
         s = states[i]
         groups: Dict[Re, Set[str]] = {}
-        for c in alpha_sorted:
-            d = derive(c, s)
+        for cls in partition(s, alpha_sorted):
+            d = derive(cls[0], s)
             if d == NO_GOOD:
                 continue
-            groups.setdefault(d, set()).add(c)
+            groups.setdefault(d, set()).update(cls)
         for target, chars in groups.items():
             if target not in index:
                 if len(states) >= MAX_STATES:

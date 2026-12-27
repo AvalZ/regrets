@@ -119,6 +119,8 @@ abc
 
 The Brzozowski engine accepts a subset of PCRE:
 
+ - `^`, `$`, `\A`, `\Z` — anchors (not in multiline mode)
+ - `*?`, `+?`, `??`, `{m,n}?` — lazy quantifiers, which match the same strings as the greedy ones
  - `(?=X)` / `(?!X)` — lookaheads (the rest of the regex is AND'd / NOT'd with `X`)
  - `(?<=x)` / `(?<!x)` — lookbehinds, fixed-width 1 (single char or character class)
  - `\b` / `\B` — word boundary / non-boundary
@@ -152,7 +154,7 @@ a2
 
 ## Current Limitations
 
- - The Brzozowski engine handles lookaheads, variable-width lookbehinds, word boundaries, and the `(?i)` case-insensitive flag — other inline modifiers and backreferences are not supported yet
+ - The Brzozowski engine handles lookaheads, variable-width lookbehinds, word boundaries, and the `(?i)` case-insensitive flag — other inline modifiers, possessive quantifiers, backreferences, and lookaheads or `\b` inside an unbounded repeat (e.g. `(a\b)*`) are not supported yet
  - The Z3 [regex parser](engines/z3/parser.py) (credits to [Andrew Helwer](https://ahelwer.ca/post/2022-01-19-z3-rbac/) for the original code) does not support all regex constructs *at the moment* (e.g., lazy quantifiers such as `*?`, `+?`, and `??`). PRs are welcome!
  - Z3 is very powerful, but it can sometimes be VERY (and I mean VERY) slow if the regex is very complex. Be patient :D
  - Multiple runs of `regrets` with the same parameters will yield the same results. This is due to the deterministic nature of Z3. If you want different results, simply run `regrets` with a high `-N` parameter (an update that excludes previously seen strings is coming soon)

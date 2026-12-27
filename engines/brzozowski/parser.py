@@ -7,12 +7,6 @@ from engines.brzozowski.re_ast import (
 )
 
 
-def _lookahead_constraint(body: Re) -> Re:
-    """Lookahead `(?=X)` asserts X matches some prefix from here — so under
-    fullmatch-with-intersection semantics the body must be wrapped as `X.*`."""
-    return mk_cat([body, ALL_GOOD])
-
-
 _DIGIT = frozenset(chr(c) for c in range(ord('0'), ord('9') + 1))
 _WORD = (
     frozenset(chr(c) for c in range(ord('a'), ord('z') + 1))
@@ -50,28 +44,32 @@ def _category(node_value) -> Re:
     raise NotImplementedError(f'category {node_value} not implemented')
 
 
-def _collect_in_chars(items, flags: int) -> frozenset:
-    out = set()
-    for node in items:
-        node_type, node_value = node
+def _union_class(items, flags: int) -> CharClass:
+    pos, neg = set(), None  # language = pos | complement(neg)
+    for node_type, node_value in items:
         if node_type == sre_constants.LITERAL:
-            out.add(chr(node_value))
+            pos.add(chr(node_value))
         elif node_type == sre_constants.RANGE:
-            low, high = node_value
-            out.update(chr(c) for c in range(low, high + 1))
+            pos.update(chr(c) for c in range(node_value[0], node_value[1] + 1))
         elif node_type == sre_constants.CATEGORY:
             cc = _category(node_value).cc
             if cc.negated:
-                raise NotImplementedError('negated category inside [...] not supported')
-            out.update(cc.chars)
+                neg = set(cc.chars) if neg is None else neg & cc.chars
+            else:
+                pos.update(cc.chars)
         else:
-            raise NotImplementedError(f'unsupported [...] item: {node}')
-    return _fold(frozenset(out), flags)
+            raise NotImplementedError(f'unsupported [...] item: {node_type}')
+    pos = _fold(frozenset(pos), flags)
+    if neg is None:
+        return CharClass(pos, negated=False)
+    return CharClass(frozenset(neg) - pos, negated=True)
 
 
 def _construct_to_re(node, flags: int) -> Re:
     sc = sre_constants
     node_type, node_value = node
+    if node_type == _BUILT:
+        return node_value
     if node_type == sc.LITERAL:
         return OneOf(CharClass(_fold(frozenset({chr(node_value)}), flags), negated=False))
     if node_type == sc.NOT_LITERAL:
@@ -82,7 +80,7 @@ def _construct_to_re(node, flags: int) -> Re:
         return regex_to_re(value, sub_flags)
     if node_type == sc.ANY:
         return OneOf(CharClass(frozenset(), negated=True))
-    if node_type == sc.MAX_REPEAT:
+    if node_type in (sc.MAX_REPEAT, sc.MIN_REPEAT):
         low, high, value = node_value
         inner = regex_to_re(value, flags)
         if (low, high) == (0, sc.MAXREPEAT):
@@ -102,10 +100,9 @@ def _construct_to_re(node, flags: int) -> Re:
             return _category(node_value[0][1])
         first_subnode_type, _ = node_value[0]
         if first_subnode_type == sc.NEGATE:
-            chars = _collect_in_chars(node_value[1:], flags)
-            return OneOf(CharClass(chars, negated=True))
-        chars = _collect_in_chars(node_value, flags)
-        return OneOf(CharClass(chars, negated=False))
+            cc = _union_class(node_value[1:], flags)
+            return OneOf(CharClass(cc.chars, negated=not cc.negated))
+        return OneOf(_union_class(node_value, flags))
     if node_type == sc.BRANCH:
         _, value = node_value
         return mk_or([regex_to_re(v, flags) for v in value])
@@ -138,9 +135,45 @@ def _boundary(suffix: Re, negated: bool) -> Re:
 
 
 def regex_to_re(parsed: sre_parse.SubPattern, flags: int = 0) -> Re:
-    if not parsed.data:
-        raise ValueError('regex is empty')
     return _build_seq(list(parsed.data), flags)
+
+
+_BUILT = 'BUILT'  # tags an already translated Re inside a list of sre_parse items
+_ANY = OneOf(CharClass(frozenset(), negated=True))
+_NEWLINE = OneOf(CharClass(frozenset({'\n'}), negated=False))
+_MAX_UNROLL = 4  # largest repeat of a group with a forward assertion that is unrolled
+
+
+def _nested(node):
+    """Item lists directly inside a group, alternation or repeat."""
+    sc = sre_constants
+    node_type, node_value = node
+    if node_type == sc.SUBPATTERN:
+        return [node_value[3]]
+    if node_type == sc.BRANCH:
+        return node_value[1]
+    if node_type in (sc.MAX_REPEAT, sc.MIN_REPEAT):
+        return [node_value[2]]
+    return []
+
+
+def _looks_ahead(items) -> bool:
+    """True if `items` contain a lookahead, \\b, \\B or $, whose meaning depends on what follows."""
+    sc = sre_constants
+    return any(
+        (t == sc.AT and v not in (sc.AT_BEGINNING, sc.AT_BEGINNING_STRING))
+        or (t in (sc.ASSERT, sc.ASSERT_NOT) and v[0] == 1)
+        or any(_looks_ahead(sub) for sub in _nested((t, v)))
+        for t, v in items
+    )
+
+
+def _has_assertion(items) -> bool:
+    sc = sre_constants
+    return any(
+        t in (sc.AT, sc.ASSERT, sc.ASSERT_NOT) or any(_has_assertion(sub) for sub in _nested((t, v)))
+        for t, v in items
+    )
 
 
 def _build_seq(items, flags: int) -> Re:
@@ -154,17 +187,30 @@ def _build_seq(items, flags: int) -> Re:
                 suffix = _build_seq(items[i + 1:], flags)
                 prefix.append(_boundary(suffix, negated=(node_value == sc.AT_NON_BOUNDARY)))
                 return prefix[0] if len(prefix) == 1 else mk_cat(prefix)
+            if flags & sc.SRE_FLAG_MULTILINE and node_value in (sc.AT_BEGINNING, sc.AT_END):
+                raise NotImplementedError('^ and $ in multiline mode not implemented')
+            if node_value in (sc.AT_BEGINNING, sc.AT_BEGINNING_STRING):
+                # Start of input: no character precedes this position.
+                prefix.append(mk_lookbehind(_ANY, negated=True))
+                i += 1
+                continue
+            if node_value in (sc.AT_END, sc.AT_END_STRING):
+                # `$` also matches right before a final newline, \Z does not.
+                end = mk_or([EPS, _NEWLINE]) if node_value == sc.AT_END else EPS
+                return mk_cat(prefix + [mk_and([_build_seq(items[i + 1:], flags), end])])
             raise NotImplementedError(f'regex anchor {node_value} not implemented')
         if node_type in (sc.ASSERT, sc.ASSERT_NOT):
             lookahead_constraints = []
             while i < len(items) and items[i][0] in (sc.ASSERT, sc.ASSERT_NOT):
                 a_type, (direction, sub) = items[i]
-                body = regex_to_re(sub, flags)
                 if direction == 1:
-                    constraint = _lookahead_constraint(body)
+                    # (?=X) asserts that X matches a prefix of the rest: `X.*`.
+                    constraint = _build_seq(list(sub) + [(_BUILT, ALL_GOOD)], flags)
                     lookahead_constraints.append(mk_not(constraint) if a_type == sc.ASSERT_NOT else constraint)
                 elif direction == -1:
-                    prefix.append(mk_lookbehind(body, negated=(a_type == sc.ASSERT_NOT)))
+                    if _has_assertion(sub):
+                        raise NotImplementedError('assertion inside a lookbehind')
+                    prefix.append(mk_lookbehind(regex_to_re(sub, flags), negated=(a_type == sc.ASSERT_NOT)))
                 else:
                     raise NotImplementedError(f'assertion direction {direction}')
                 i += 1
@@ -174,6 +220,19 @@ def _build_seq(items, flags: int) -> Re:
                 prefix.append(constrained)
                 return prefix[0] if len(prefix) == 1 else mk_cat(prefix)
             continue
+        if _looks_ahead([items[i]]):
+            # The assertion constrains what follows the group, so translate the rest
+            # of the sequence first and append it to the contents of the group.
+            rest = [(_BUILT, _build_seq(items[i + 1:], flags))]
+            if node_type == sc.SUBPATTERN:
+                _, add_flags, del_flags, sub = node_value
+                return mk_cat(prefix + [_build_seq(list(sub) + rest, (flags | add_flags) & ~del_flags)])
+            if node_type == sc.BRANCH:
+                return mk_cat(prefix + [mk_or([_build_seq(list(b) + rest, flags) for b in node_value[1]])])
+            low, high, sub = node_value
+            if high == sc.MAXREPEAT or high > _MAX_UNROLL:
+                raise NotImplementedError('forward assertion inside a long or unbounded repeat')
+            return mk_cat(prefix + [mk_or([_build_seq(list(sub) * k + rest, flags) for k in range(low, high + 1)])])
         prefix.append(_construct_to_re(items[i], flags))
         i += 1
     if not prefix:
@@ -181,6 +240,20 @@ def _build_seq(items, flags: int) -> Re:
     return prefix[0] if len(prefix) == 1 else mk_cat(prefix)
 
 
-def parse(pattern: str) -> Re:
+def _parse_pattern(pattern: str) -> sre_parse.SubPattern:
     parsed = sre_parse.parse(pattern)
+    if not parsed.data:
+        raise ValueError('regex is empty')
+    return parsed
+
+
+def parse(pattern: str) -> Re:
+    parsed = _parse_pattern(pattern)
     return regex_to_re(parsed, parsed.state.flags)
+
+
+def parse_partial(pattern: str) -> Re:
+    """`.*pattern.*`, built so that a trailing \\b, $ or lookahead sees what follows the match."""
+    parsed = _parse_pattern(pattern)
+    group = (sre_constants.SUBPATTERN, (None, 0, 0, parsed))
+    return _build_seq([(_BUILT, ALL_GOOD), group, (_BUILT, ALL_GOOD)], parsed.state.flags)

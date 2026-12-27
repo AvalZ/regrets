@@ -1,3 +1,4 @@
+import itertools
 import re as pyre
 
 import pytest
@@ -5,10 +6,11 @@ from typer.testing import CliRunner
 
 from main import app
 from engines.brzozowski.re_ast import (
+    partition,
     NO_GOOD, ALL_GOOD, EPS,
     accepts, derive, nullable, mk_and, mk_not,
 )
-from engines.brzozowski.parser import parse
+from engines.brzozowski.parser import parse, parse_partial
 from engines.brzozowski.generator import generate
 from engines.brzozowski.pretty import pretty
 
@@ -68,8 +70,8 @@ def test_empty_regex_raises():
         parse("")
 
 
-@pytest.mark.parametrize("pattern", ["^a", "a$"])
-def test_unsupported_anchors_raise(pattern):
+@pytest.mark.parametrize("pattern", [r"(?m)^a", r"(?m)a$", r"(?:a\b)*b", r"(?<=^a)b"])
+def test_unsupported_assertions_raise(pattern):
     with pytest.raises(NotImplementedError):
         parse(pattern)
 
@@ -631,7 +633,6 @@ def test_show_keeps_non_printable_chars(pattern, expected):
     r"\r\n[a-c]*", r"a\s+b", r"[^\r\n]+\r\n", r".*\r\n.*", r"(?i)\r\n\bquit\b", r"\x00[\x01-\x03]*",
 ])
 def test_show_output_is_equivalent_for_non_printable_chars(pattern):
-    import itertools
     import re
     flat = re.compile(_flatten(pattern), re.S)
     original = re.compile(pattern, re.S)
@@ -660,3 +661,40 @@ def test_dfa_and_session_label_non_printable_chars():
     b = DfaBuilder(parse(r"\r\n"))
     b.expand_bfs(3)
     assert b.show_merged_pretty() == r"\r\n"
+
+
+# --- anchors, lazy quantifiers, assertions inside groups --------------------
+
+_WORDS = ["".join(w) for n in range(1, 5) for w in itertools.product("ab-\n", repeat=n)]
+
+
+@pytest.mark.parametrize("pattern", [
+    r"^a", r"a$", r"\Aa\Z", r"a^b", r"a$b", r"(?:^|-)a", r"a(?:$|-)", r"^(?:a|b$)-?",
+    r"a*?b", r"a+?-", r"a??b", r"a{1,2}?b",
+    r"[\W\d]a", r"[^\Wb]", r"[^\W\d]-", r"(?:a|)b",
+    r"(?:a\b)b", r"(?:a\b)-", r"(?:a(?!b))b", r"(?:a(?!b)|b)-", r"(?:a\b-?){2}",
+    r"a(?=b$)b", r"a(?!$)-?", r"a(?=\B)b", r"-(?!\b)a",
+])
+def test_matches_like_python_re(pattern):
+    compiled = pyre.compile(pattern, pyre.S)
+    full, partial = parse(pattern), parse_partial(pattern)
+    for w in _WORDS:
+        assert accepts(full, w) == bool(compiled.fullmatch(w)), f"full {w!r}"
+        assert accepts(partial, w) == bool(compiled.search(w)), f"partial {w!r}"
+
+
+def test_partial_matching_checks_trailing_word_boundary():
+    from main import app
+    args = ['brzozowski', 'generate', '--min-len', '3', '--max-len', '3', '-N', '200']
+    out = CliRunner().invoke(app, args + ['--partial-matching', r'\bor\b']).stdout.split('\n')
+    assert ' or' in out
+    assert not [s for s in out if s.startswith('or') and s[2:].isalnum()]
+
+
+def test_partition_groups_chars_with_equal_derivatives():
+    re = parse(r"(?:[a-c]x|b\d)*")
+    alphabet = tuple("abcdx01-")
+    groups = partition(re, alphabet)
+    assert sorted(c for g in groups for c in g) == sorted(alphabet)
+    assert all(len({derive(c, re) for c in g}) == 1 for g in groups)
+    assert len(groups) < len(alphabet)
