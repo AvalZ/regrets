@@ -6,6 +6,7 @@ const PY_FILES = [
   'engines/brzozowski/pretty.py',
   'engines/brzozowski/dfa.py',
   'engines/brzozowski/session.py',
+  'engines/brzozowski/liveness.py',
   'engines/brzozowski/derive_session.py',
   'engines/brzozowski/generator.py',
 ];

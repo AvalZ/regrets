@@ -698,3 +698,113 @@ def test_partition_groups_chars_with_equal_derivatives():
     assert sorted(c for g in groups for c in g) == sorted(alphabet)
     assert all(len({derive(c, re) for c in g}) == 1 for g in groups)
     assert len(groups) < len(alphabet)
+
+
+# --- dead-end detection -----------------------------------------------------
+
+def _tight():
+    return mk_and([parse(r"[a-z]{8}"), parse(r".*abc.*"), parse(r".*xyz.*")])
+
+
+def test_liveness_distance_matches_full_dfa():
+    from engines.brzozowski.dfa import build_dfa
+    from engines.brzozowski.liveness import Liveness
+    for re in [_tight(), parse(r"(?:ab|c)*d\b-?"), mk_and([parse(r"[a-c]{1,5}"), parse(r".*\d.*")])]:
+        states, transitions, accepting, _ = build_dfa(re)
+        expected = {i: 0 for i in accepting}
+        for _ in states:
+            for src, outs in transitions.items():
+                ds = [expected[d] + 1 for d in outs if d in expected]
+                if ds and min(ds) < expected.get(src, len(states)):
+                    expected[src] = min(ds)
+        # Forward and reverse order exercise the cache differently.
+        for order in (range(len(states)), reversed(range(len(states)))):
+            live = Liveness(re)
+            for i in order:
+                assert live.distance(states[i]) == expected.get(i)
+
+
+def test_walking_next_chars_always_reaches_a_match():
+    import random
+    from engines.brzozowski.derive_session import DeriveSession
+    rng = random.Random(0)
+    re = _tight()
+    s = DeriveSession(re)
+    for _ in range(50):
+        s.reset()
+        while not nullable(s.re):
+            chars, _ = rng.choice(s.next_chars())
+            assert not s.step(rng.choice(chars))['dead']
+        assert accepts(re, s.consumed)
+
+
+def test_derive_session_dead_before_residual_is_empty():
+    from engines.brzozowski.derive_session import DeriveSession
+    s = DeriveSession(_tight())
+    s.step('q'); s.step('q')
+    assert not s.dead
+    assert s.step('q')['tag'] == 'DEAD'
+    assert s.next_chars() == [] and s.shortest_completion() is None
+    s.back()
+    assert len(s.shortest_completion()) == 6
+    assert accepts(_tight(), s.consumed + s.shortest_completion())
+
+
+def test_derive_session_unsatisfiable_from_the_start():
+    from engines.brzozowski.derive_session import DeriveSession
+    s = DeriveSession(mk_and([parse(r"[a-z]+"), parse(r".*\d.*")]))
+    assert s.snapshot()['tag'] == 'DEAD'
+    s.reset()
+    assert s.dead
+
+
+def test_liveness_finds_matches_outside_ascii():
+    from engines.brzozowski.derive_session import DeriveSession
+    s = DeriveSession(parse(r"[^\x00-\x7f]"))
+    assert not s.dead
+    assert s.step('é')['tag'] == 'MATCH'
+
+
+def test_liveness_treats_unknown_as_alive():
+    from engines.brzozowski.liveness import Liveness, SearchLimitExceeded
+    live = Liveness(_tight(), max_states=5)
+    with pytest.raises(SearchLimitExceeded):
+        live.distance(_tight())
+    assert not live.is_dead(_tight())
+    assert all(left is None for _, left in live.next_chars(_tight()))
+
+
+def test_cli_derive_next_and_complete():
+    result = runner.invoke(
+        app,
+        ['brzozowski', 'derive', '--matching', '[a-z]{4}', '--matching', '.*xy.*'],
+        input='ab\n:next\n:complete\n\n\n',
+    )
+    assert result.exit_code == 0
+    assert 'x  (at least 1 more)' in result.stdout
+    assert "'y' [MATCH]" in result.stdout
+
+
+def test_dead_end_check_can_be_turned_off():
+    from engines.brzozowski.derive_session import DeriveSession
+    s = DeriveSession(_tight(), check_dead_ends=False)
+    for c in 'qqqqqqqq':
+        assert s.step(c)['tag'] == 'partial'
+    assert s.next_chars() == []
+    assert s.step('q')['tag'] == 'DEAD'
+    s.reset()
+    assert not s.dead and len(s.shortest_completion()) == 8
+    out = runner.invoke(
+        app,
+        ['brzozowski', 'derive', '--no-dead-end-check', '--matching', '[a-z]{4}', '--matching', '.*xy.*'],
+        input='abq\n\n\n',
+    ).stdout
+    assert "'q' [partial]" in out
+
+
+def test_liveness_does_not_repeat_a_failed_search(monkeypatch):
+    from engines.brzozowski.liveness import Liveness
+    live = Liveness(_tight(), max_states=5)
+    assert not live.is_dead(_tight())
+    monkeypatch.setattr(live, 'distance', lambda re: pytest.fail('searched again'))
+    assert not live.is_dead(_tight())

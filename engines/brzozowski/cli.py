@@ -18,6 +18,7 @@ from engines.brzozowski.generator import generate as gen_strings
 from engines.brzozowski.dfa import build_dfa, dfa_to_regex, chars_to_re, alphabet_for
 from engines.brzozowski.session import DfaBuilder, parse_char_class
 from engines.brzozowski.derive_session import DeriveSession
+from engines.brzozowski.liveness import SearchLimitExceeded
 
 
 app = typer.Typer(help="Brzozowski derivative-based generation and interactive derivation.")
@@ -187,15 +188,22 @@ def dfa(
             print(f"  {src} --{label}--> {dst}")
 
 
-def _tag(re: Re) -> str:
-    if re == NO_GOOD:
-        return 'DEAD'
-    return 'MATCH' if nullable(re) else 'partial'
-
-
 def _final_tag(re: Re) -> str:
     # End-of-input verdict (anchored fullmatch): nullable → MATCH, else DEAD.
     return 'MATCH' if nullable(re) else 'DEAD'
+
+
+def _show_step(sess: DeriveSession, debug: bool) -> str:
+    return repr(sess.re) if debug else sess.pretty()
+
+
+def _print_next_chars(sess: DeriveSession) -> None:
+    rows = sess.next_chars()
+    if not rows:
+        print('  (none)')
+    for chars, left in rows:
+        need = 'unknown distance' if left is None else 'match' if left == 0 else f'at least {left} more'
+        print(f'  {pretty(chars_to_re(frozenset(chars), sess.alphabet))}  ({need})')
 
 
 @app.command()
@@ -208,6 +216,7 @@ def derive(
         not_matching_file: Annotated[Optional[Path], typer.Option('--not-matching-file', help=_NOT_MATCHING_FILE_HELP)] = None,
         partial_matching_file: Annotated[Optional[Path], typer.Option('--partial-matching-file', help=_PARTIAL_MATCHING_FILE_HELP)] = None,
         not_partial_matching_file: Annotated[Optional[Path], typer.Option('--not-partial-matching-file', help=_NOT_PARTIAL_MATCHING_FILE_HELP)] = None,
+        dead_end_check: Annotated[bool, typer.Option('--dead-end-check/--no-dead-end-check', help="At each step, search for a reachable match and report DEAD if there is none")] = True,
         debug: Annotated[bool, typer.Option('--debug', help="Show internal AST instead of pretty-printed regex")] = False,
     ):
     re = _build(
@@ -215,10 +224,11 @@ def derive(
         partial_matching, not_partial_matching,
         partial_matching_file, not_partial_matching_file,
     )
-    sess = DeriveSession(re)
-    print(f"start [{_tag(sess.re)}]: {_show(sess.re, debug)}")
+    sess = DeriveSession(re, check_dead_ends=dead_end_check)
+    print(f"start [{sess.tag()}]: {_show_step(sess, debug)}")
     print('Enter chars (multi-char input replays one at a time).')
-    print('Commands: :back/:b undo · :fwd/:f redo · :reset/:r restart.')
+    print('Commands: :back/:b undo · :fwd/:f redo · :reset/:r restart ·')
+    print('          :next/:n characters that can still lead to a match · :complete/:c append a shortest completion.')
     print('Empty line: evaluate fullmatch on input so far. Empty line again to exit; or Ctrl-D.')
     pending_exit = False
     while True:
@@ -239,20 +249,33 @@ def derive(
         cmd = s.strip().lower()
         if cmd in (':back', ':b'):
             if sess.back():
-                print(f"  [BACK] now '{sess.consumed}' [{_tag(sess.re)}]: {_show(sess.re, debug)}")
+                print(f"  [BACK] now '{sess.consumed}' [{sess.tag()}]: {_show_step(sess, debug)}")
             else:
                 print('  (nothing to undo)')
             continue
         if cmd in (':fwd', ':f', ':forward'):
             if sess.forward():
-                print(f"  [FWD] now '{sess.consumed}' [{_tag(sess.re)}]: {_show(sess.re, debug)}")
+                print(f"  [FWD] now '{sess.consumed}' [{sess.tag()}]: {_show_step(sess, debug)}")
             else:
                 print('  (nothing to redo)')
             continue
         if cmd in (':reset', ':r'):
             sess.reset()
-            print(f"  [RESET] [{_tag(sess.re)}]: {_show(sess.re, debug)}")
+            print(f"  [RESET] [{sess.tag()}]: {_show_step(sess, debug)}")
             continue
+        if cmd in (':next', ':n'):
+            _print_next_chars(sess)
+            continue
+        if cmd in (':complete', ':c'):
+            try:
+                rest = sess.shortest_completion()
+            except SearchLimitExceeded as e:
+                print(f'  (gave up: {e})')
+                continue
+            if not rest:
+                print('  (no string matches)' if rest is None else '  (already a match)')
+                continue
+            s = rest
         for c in s:
             if sess.dead:
                 print(f"  '{c}' ignored — DEAD; :back to undo, :reset to restart")
@@ -261,7 +284,7 @@ def derive(
             if sess.dead:
                 print(f"  '{c}' [DEAD] at pos {len(sess.consumed) - 1} — :back to undo, :reset to restart")
                 break
-            print(f"  '{c}' [{_tag(sess.re)}]: {_show(sess.re, debug)}")
+            print(f"  '{c}' [{sess.tag()}]: {_show_step(sess, debug)}")
 
 
 _SESSION_HELP = """\
@@ -421,7 +444,7 @@ def session(
         if cmd == 'show':
             with _spinner('State-eliminating'):
                 merged = b.show_merged()
-            note = '' if not b.frontier else f" (over-approx; {len(b.frontier)} frontier state(s) treated as dead)"
+            note = '' if not b.frontier else f" (under-approx; {len(b.frontier)} frontier state(s) treated as dead)"
             print(_show(merged, debug) + note)
             continue
         if cmd == 'dfa':
