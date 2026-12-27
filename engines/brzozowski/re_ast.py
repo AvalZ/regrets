@@ -2,6 +2,7 @@
 # Ported from https://crypto.stanford.edu/~blynn/haskell/re.html
 
 from dataclasses import dataclass
+from functools import lru_cache
 from typing import FrozenSet, Tuple
 
 
@@ -58,9 +59,36 @@ class LookBehind(Re):
     negated: bool
 
 
+_CACHE_SIZE = 1 << 17
+
+
+def _cache_hash(cls):
+    raw = cls.__hash__
+
+    def __hash__(self):
+        h = self.__dict__.get('_h')
+        if h is None:
+            h = raw(self)
+            object.__setattr__(self, '_h', h)
+        return h
+    cls.__hash__ = __hash__
+
+
+for _cls in (OneOf, Kleene, ReCat, ReOr, ReAnd, ReNot, LookBehind):
+    _cache_hash(_cls)
+
+_ids: dict = {}
+
+
+def _order(r):
+    """Canonical sort key: creation order of structurally equal nodes."""
+    return _ids.setdefault(r, len(_ids))
+
+
 NO_GOOD: Re = OneOf(CharClass(frozenset(), negated=False))
 ALL_GOOD: Re = Kleene(OneOf(CharClass(frozenset(), negated=True)))
 EPS: Re = Kleene(NO_GOOD)
+_order(EPS)  # sorts first: pretty() relies on it to print `ε|X` as `X?`
 
 
 def nullable(re: Re) -> bool:
@@ -109,7 +137,7 @@ def mk_or(xs):
             flat.append(x)
     if ALL_GOOD in flat:
         return ALL_GOOD
-    zs = sorted(set(r for r in flat if r != NO_GOOD), key=repr)
+    zs = sorted(set(r for r in flat if r != NO_GOOD), key=_order)
     if not zs:
         return NO_GOOD
     if len(zs) == 1:
@@ -126,7 +154,7 @@ def mk_and(xs):
             flat.append(x)
     if NO_GOOD in flat:
         return NO_GOOD
-    zs = sorted(set(r for r in flat if r != ALL_GOOD), key=repr)
+    zs = sorted(set(r for r in flat if r != ALL_GOOD), key=_order)
     if not zs:
         return ALL_GOOD
     if len(zs) == 1:
@@ -184,6 +212,7 @@ def _advance_lbs(re: Re, c: str) -> Re:
     return re
 
 
+@lru_cache(maxsize=_CACHE_SIZE)
 def _derive_raw(c: str, re: Re) -> Re:
     if isinstance(re, OneOf):
         return EPS if re.cc.contains(c) else NO_GOOD
@@ -226,3 +255,29 @@ def accepts(re: Re, s: str) -> bool:
         if re == NO_GOOD:
             return False
     return nullable(re)
+
+
+@lru_cache(maxsize=_CACHE_SIZE)
+def char_classes(re: Re) -> frozenset:
+    """Every CharClass occurring in `re`."""
+    if isinstance(re, OneOf):
+        return frozenset({re.cc})
+    if isinstance(re, (Kleene, ReNot)):
+        return char_classes(re.r)
+    if isinstance(re, LookBehind):
+        return char_classes(re.monitor) | char_classes(re.pattern)
+    return frozenset().union(*(char_classes(r) for r in re.rs))
+
+
+@lru_cache(maxsize=_CACHE_SIZE)
+def _partition(ccs: frozenset, alphabet: tuple) -> tuple:
+    ccs = tuple(ccs)
+    groups: dict = {}
+    for c in alphabet:
+        groups.setdefault(tuple(cc.contains(c) for cc in ccs), []).append(c)
+    return tuple(tuple(g) for g in groups.values())
+
+
+def partition(re: Re, alphabet: tuple) -> tuple:
+    """Split `alphabet` into classes whose members all have the same derivative."""
+    return _partition(char_classes(re), alphabet)

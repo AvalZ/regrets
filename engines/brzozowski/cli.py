@@ -12,7 +12,7 @@ from engines.brzozowski.re_ast import (
     Re, ALL_GOOD, NO_GOOD, EPS, mk_and, mk_cat, mk_not, nullable,
 )
 from engines.brzozowski.re_ast import derive as deriv
-from engines.brzozowski.parser import parse
+from engines.brzozowski.parser import parse, parse_partial
 from engines.brzozowski.pretty import pretty
 from engines.brzozowski.generator import generate as gen_strings
 from engines.brzozowski.dfa import build_dfa, dfa_to_regex, chars_to_re, alphabet_for
@@ -34,11 +34,6 @@ def _read_patterns(path: Optional[Path]) -> List[str]:
     return out
 
 
-def _wrap_partial(re: Re) -> Re:
-    """Wrap as .*re.* so the string only has to contain a match, not equal it."""
-    return mk_cat([ALL_GOOD, re, ALL_GOOD])
-
-
 def _build(
     matching: List[str],
     not_matching: List[str],
@@ -55,8 +50,8 @@ def _build(
     all_not_partial = list(not_partial_matching or []) + _read_patterns(not_partial_matching_file)
     parts: List[Re] = [parse(m) for m in all_matching]
     parts += [mk_not(parse(m)) for m in all_not_matching]
-    parts += [_wrap_partial(parse(m)) for m in all_partial]
-    parts += [mk_not(_wrap_partial(parse(m))) for m in all_not_partial]
+    parts += [parse_partial(m) for m in all_partial]
+    parts += [mk_not(parse_partial(m)) for m in all_not_partial]
     if not parts:
         return ALL_GOOD
     return mk_and(parts)

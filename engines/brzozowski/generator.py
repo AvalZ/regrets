@@ -2,7 +2,7 @@ from collections import deque
 from typing import Iterator, Optional, Sequence
 
 from engines.brzozowski.dfa import alphabet_for
-from engines.brzozowski.re_ast import Re, NO_GOOD, derive, nullable
+from engines.brzozowski.re_ast import Re, NO_GOOD, derive, nullable, partition
 
 
 PRINTABLE = [chr(c) for c in range(32, 128)]
@@ -28,7 +28,7 @@ def generate(
         return
     if alphabet is None:
         alphabet = PRINTABLE + sorted(alphabet_for(re) - set(PRINTABLE))
-    alpha = list(alphabet)
+    alpha = tuple(alphabet)
     trans_cache: dict = {}
 
     def transitions(state):
@@ -36,11 +36,11 @@ def generate(
         if cached is not None:
             return cached
         groups: dict = {}
-        for c in alpha:
-            d = derive(c, state)
+        for cls in partition(state, alpha):
+            d = derive(cls[0], state)
             if d == NO_GOOD:
                 continue
-            groups.setdefault(d, []).append(c)
+            groups.setdefault(d, []).extend(cls)
         out = list(groups.items())
         trans_cache[state] = out
         return out
