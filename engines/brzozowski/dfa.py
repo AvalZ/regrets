@@ -27,7 +27,8 @@ def chars_to_re(chars: FrozenSet[str], alphabet: FrozenSet[str]) -> Re:
 
 
 def build_dfa(start: Re, alphabet: Optional[FrozenSet[str]] = None):
-    """Minimal DFA via Brzozowski derivatives. Transitions carry char classes.
+    """DFA via Brzozowski derivatives. Transitions carry char classes. Different regexes
+    for the same language count as different states: see `minimize_dfa`.
     The alphabet defaults to `alphabet_for(start)`.
 
     Returns (states, transitions, accepts, start_id) where
@@ -62,6 +63,68 @@ def build_dfa(start: Re, alphabet: Optional[FrozenSet[str]] = None):
             transitions.setdefault(i, {})[index[target]] = frozenset(chars)
     accepts = {i for i, s in enumerate(states) if nullable(s)}
     return states, transitions, accepts, 0
+
+
+def minimize_dfa(
+    states: List[Re],
+    transitions: Dict[int, Dict[int, FrozenSet[str]]],
+    accepts: Set[int],
+    start_id: int,
+):
+    """Smallest DFA for the same language, in the format of `build_dfa`.
+
+    Drops the states that cannot reach a match, then splits accepting from other states
+    until the states of each block agree on where every character leads (Moore's
+    algorithm). Each block is represented by its first state.
+    """
+    predecessors: Dict[int, Set[int]] = {}
+    for src, outs in transitions.items():
+        for dst in outs:
+            predecessors.setdefault(dst, set()).add(src)
+    live = set(accepts)
+    stack = list(accepts)
+    while stack:
+        for p in predecessors.get(stack.pop(), ()):
+            if p not in live:
+                live.add(p)
+                stack.append(p)
+    if start_id not in live:
+        return [NO_GOOD], {}, set(), 0
+    order = [start_id] + [s for s in range(len(states)) if s in live and s != start_id]
+
+    def by_block(s: int, block: Dict[int, int]) -> Dict[int, FrozenSet[str]]:
+        outs: Dict[int, FrozenSet[str]] = {}
+        for dst, chars in transitions.get(s, {}).items():
+            if dst in live:
+                outs[block[dst]] = outs.get(block[dst], frozenset()) | chars
+        return outs
+
+    block = {s: int(s in accepts) for s in order}
+    n_blocks = len(set(block.values()))
+    while True:
+        ids: Dict[tuple, int] = {}
+        block = {
+            s: ids.setdefault((block[s], frozenset(by_block(s, block).items())), len(ids))
+            for s in order
+        }
+        if len(ids) == n_blocks:
+            break
+        n_blocks = len(ids)
+
+    first: Dict[int, int] = {}
+    for s in order:
+        first.setdefault(block[s], s)
+    new_transitions = {}
+    for b, s in first.items():
+        outs = by_block(s, block)
+        if outs:
+            new_transitions[b] = outs
+    return (
+        [states[s] for s in first.values()],
+        new_transitions,
+        {b for b, s in first.items() if s in accepts},
+        block[start_id],
+    )
 
 
 def dfa_to_regex(

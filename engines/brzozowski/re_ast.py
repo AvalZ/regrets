@@ -137,7 +137,7 @@ def mk_or(xs):
             flat.append(x)
     if ALL_GOOD in flat:
         return ALL_GOOD
-    zs = sorted(set(r for r in flat if r != NO_GOOD), key=_order)
+    zs = sorted(dict.fromkeys(r for r in flat if r != NO_GOOD), key=_order)
     if not zs:
         return NO_GOOD
     if len(zs) == 1:
@@ -154,7 +154,7 @@ def mk_and(xs):
             flat.append(x)
     if NO_GOOD in flat:
         return NO_GOOD
-    zs = sorted(set(r for r in flat if r != ALL_GOOD), key=_order)
+    zs = sorted(dict.fromkeys(r for r in flat if r != ALL_GOOD), key=_order)
     if not zs:
         return ALL_GOOD
     if len(zs) == 1:
