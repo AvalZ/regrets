@@ -1,3 +1,4 @@
+import random
 import sys
 import threading
 import time
@@ -14,8 +15,8 @@ from engines.brzozowski.re_ast import (
 from engines.brzozowski.re_ast import derive as deriv
 from engines.brzozowski.parser import parse, parse_partial
 from engines.brzozowski.pretty import pretty
-from engines.brzozowski.generator import generate as gen_strings
-from engines.brzozowski.dfa import build_dfa, dfa_to_regex, chars_to_re, alphabet_for
+from engines.brzozowski.generator import generate as gen_strings, sample as sample_strings
+from engines.brzozowski.dfa import build_dfa, minimize_dfa, dfa_to_regex, chars_to_re, alphabet_for
 from engines.brzozowski.session import DfaBuilder, parse_char_class
 from engines.brzozowski.derive_session import DeriveSession
 
@@ -112,14 +113,20 @@ def generate(
         min_len: Annotated[int, typer.Option('--min-len')] = 1,
         max_len: Annotated[int, typer.Option('--max-len')] = 20,
         N: Annotated[int, typer.Option('-N', help="Number of samples")] = 1,
+        random_: Annotated[bool, typer.Option('--random', help="Pick random strings instead of the shortest ones")] = False,
+        seed: Annotated[Optional[int], typer.Option('--seed', help="Seed for a repeatable random run (implies --random)")] = None,
     ):
     re = _build(
         matching, not_matching, matching_file, not_matching_file,
         partial_matching, not_partial_matching,
         partial_matching_file, not_partial_matching_file,
     )
+    if random_ or seed is not None:
+        strings = sample_strings(re, n=N, min_len=min_len, max_len=max_len, rng=random.Random(seed))
+    else:
+        strings = gen_strings(re, n=N, min_len=min_len, max_len=max_len)
     found = False
-    for s in gen_strings(re, n=N, min_len=min_len, max_len=max_len):
+    for s in strings:
         found = True
         print(s)
     if not found:
@@ -145,7 +152,7 @@ def show(
         partial_matching_file, not_partial_matching_file,
     )
     with _spinner('Building DFA and collapsing to regex'):
-        states, transitions, accepts, start_id = build_dfa(re)
+        states, transitions, accepts, start_id = minimize_dfa(*build_dfa(re))
         result = dfa_to_regex(states, transitions, accepts, start_id)
     print(_show(result, debug))
 
@@ -160,6 +167,7 @@ def dfa(
         not_matching_file: Annotated[Optional[Path], typer.Option('--not-matching-file', help=_NOT_MATCHING_FILE_HELP)] = None,
         partial_matching_file: Annotated[Optional[Path], typer.Option('--partial-matching-file', help=_PARTIAL_MATCHING_FILE_HELP)] = None,
         not_partial_matching_file: Annotated[Optional[Path], typer.Option('--not-partial-matching-file', help=_NOT_PARTIAL_MATCHING_FILE_HELP)] = None,
+        minimize: Annotated[bool, typer.Option('--minimize', help="Merge equivalent states and drop those that cannot reach a match")] = False,
         debug: Annotated[bool, typer.Option('--debug', help="Show internal AST for each state instead of pretty-printed regex")] = False,
     ):
     """Build the DFA via Brzozowski derivatives and print its states and transitions."""
@@ -170,6 +178,8 @@ def dfa(
     )
     with _spinner('Building DFA'):
         states, transitions, accepts, start_id = build_dfa(re)
+        if minimize:
+            states, transitions, accepts, start_id = minimize_dfa(states, transitions, accepts, start_id)
     print(f"States ({len(states)}):")
     for i, s in enumerate(states):
         tags = []

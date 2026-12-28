@@ -64,6 +64,18 @@ bz
 cz
 ```
 
+Strings come out shortest first, and always the same ones. `--random` picks varied ones instead, and `--seed` makes a random run repeatable:
+
+```
+$ python main.py brzozowski generate --matching "(GET|POST) /[a-z]{3,8}" -N 3 --seed 1
+
+GET /pumdmywx
+GET /mvgx
+GET /vhyjnrdx
+```
+
+`.` also matches newlines, so random strings can contain them.
+
 Plus a few extras only this engine offers:
 
 `show` flattens intersections and complements into a single regex (no more `&` / `~`):
@@ -71,7 +83,7 @@ Plus a few extras only this engine offers:
 ```
 $ python main.py brzozowski show --matching "[a-z]+" --matching ".*z.*"
 
-(z|[a-y]+z)([a-z]*)
+([a-y]*)z([a-z]*)
 ```
 
 `dfa` prints the derivative DFA:
@@ -89,6 +101,8 @@ Transitions:
   1 --b--> 2
   2 --c--> 3
 ```
+
+`dfa --minimize` merges the states that match the same strings and drops those that cannot reach a match. `show` always does.
 
 `derive` steps through one character at a time, showing the residual regex:
 
@@ -152,12 +166,31 @@ a1
 a2
 ```
 
+### Python API
+
+The Brzozowski engine can also be used from Python:
+
+```python
+import regrets
+
+r = regrets.intersect("[a-z]{5}", regrets.from_string("ab", partial=True))
+r.sample(3, seed=1)     # ['abyop', 'abnty', 'jabau']
+r.generate(2)           # ['aaaab', 'aaaba']
+r.matches("xxabx")      # True
+
+regrets.intersect("a*b*", r"\w{3}").to_string()   # 'a{2}[ab]|(ab|b{2})b'
+regrets.negate("a?").to_string()                  # '[^a].*|a.+'
+regrets.intersect("[a-z]", "[0-9]").is_empty()    # True
+```
+
+`intersect` and `negate` take patterns or the objects these functions return. `to_string` gives a regex without intersections, complements or lookarounds, to use with `re.fullmatch` and `re.DOTALL`.
+
 ## Current Limitations
 
  - The Brzozowski engine handles lookaheads, variable-width lookbehinds, word boundaries, and the `(?i)` case-insensitive flag — other inline modifiers, possessive quantifiers, backreferences, and lookaheads or `\b` inside an unbounded repeat (e.g. `(a\b)*`) are not supported yet
  - The Z3 [regex parser](engines/z3/parser.py) (credits to [Andrew Helwer](https://ahelwer.ca/post/2022-01-19-z3-rbac/) for the original code) does not support all regex constructs *at the moment* (e.g., lazy quantifiers such as `*?`, `+?`, and `??`). PRs are welcome!
  - Z3 is very powerful, but it can sometimes be VERY (and I mean VERY) slow if the regex is very complex. Be patient :D
- - Multiple runs of `regrets` with the same parameters will yield the same results. This is due to the deterministic nature of Z3. If you want different results, simply run `regrets` with a high `-N` parameter (an update that excludes previously seen strings is coming soon)
+ - Multiple runs of the Z3 engine with the same parameters will yield the same results. This is due to the deterministic nature of Z3. If you want different results, run it with a high `-N` parameter, or use `brzozowski generate --random`
 
 ## How to Contribute
 
